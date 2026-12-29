@@ -24,6 +24,8 @@ import static org.joox.JOOX.paths;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -2282,6 +2284,79 @@ public class JOOXTest {
         c.id = 13;
 
         return c;
+    }
+
+    @Test
+    public void testRemoveNamespaces() {
+        Match root = $("<root xmlns='urn:r' xmlns:p='urn:p' xml:lang='en'><bar p:id='1' a='p:value'>baz</bar>"
+                     + "<p:item xmlns:q='urn:q' q:key='k' p:name='n'/></root>").namespace("r", "urn:r");
+
+        assertTrue(root.xpath("//root/bar").isEmpty());
+        assertEquals("baz", root.xpath("//r:root/r:bar").text());
+        assertSame(root, root.removeNamespaces());
+        assertEquals("baz", root.xpath("//root/bar[@id='1']").text());
+        assertTrue(root.xpath("//r:root/r:bar").isEmpty());
+        assertEquals("p:value", root.find("bar").attr("a"));
+        assertEquals(1, root.xpath("//root[@lang='en']/item[@key='k' and @name='n']").size());
+        assertEquals(nCopies(3, null), root.find().andSelf().namespaceURIs());
+        assertEquals(nCopies(3, null), root.find().andSelf().namespacePrefixes());
+        assertNull(root.find("bar").get(0).getAttributeNode("id").getNamespaceURI());
+        assertFalse(root.toString().contains("xmlns"));
+        assertEquals("baz", $(root.toString()).xpath("//root/bar").text());
+    }
+
+    @Test
+    public void testRemoveNamespacesInSubtrees() {
+        Match doc = $("<r xmlns='urn:r' xmlns:p='urn:p'><p:i><i/></p:i><i/><p:s p:a='v'/></r>")
+                    .namespace("other", "urn:p");
+        Match items = doc.find("i").reverse();
+
+        // Multiple matches, with a descendant selected before its ancestor
+        assertSame(items, items.removeNamespaces().removeNamespaces());
+        assertEquals(nCopies(3, null), items.namespaceURIs());
+        assertEquals(3, doc.xpath("//i").size());
+        assertEquals("urn:r", doc.namespaceURI());
+        assertEquals("v", items.xpath("//other:s").attr("p:a"));
+
+        // A default namespace outside the match must not leak back in
+        Match parsed = $(doc.toString()).namespace("r", "urn:r").namespace("p", "urn:p");
+        assertEquals(2, parsed.xpath("/r:r/i").size());
+        assertEquals(1, parsed.xpath("/r:r/i/i").size());
+        assertEquals(1, parsed.xpath("/r:r/p:s[@p:a='v']").size());
+    }
+
+    @Test
+    public void testRemoveNamespacesNameConflicts() {
+        for (String child : asList("<j id='1' p:id='2'/>", "<j p:id='1' q:id='2'/>", "<j p:xmlns='v'/>", "<p:xmlns/>")) {
+            Match doc = $("<r xmlns:p='urn:p' xmlns:q='urn:q'><p:i p:id='1'/><p:i>" + child + "</p:i></r>");
+            String before = doc.toString();
+
+            assertThrows(IllegalStateException.class, () -> doc.find("i").removeNamespaces());
+            assertEquals(before, doc.toString());
+        }
+    }
+
+    @Test
+    public void testRemoveNamespacesDOMLevel1() {
+        Match root = $("root").attr("xmlns", "urn:r");
+        Element item = root.document().createElement("p:item");
+        item.setAttribute("xmlns:p", "urn:p");
+        item.setAttribute("p:id", "1");
+        root.get(0).appendChild(item);
+
+        $(item).removeNamespaces();
+        assertEquals(1, $(root.toString()).xpath("//item[@id='1']").size());
+    }
+
+    @Test
+    public void testRemoveNamespacesPlainXML() {
+        Match root = $("<root a='1'>before<!-- comment --><item/>after</root>");
+        String before = root.toString();
+        Match empty = root.find("absent");
+
+        assertSame(empty, empty.removeNamespaces());
+        assertEquals(before, root.removeNamespaces().toString());
+        assertEquals(before, $(root.toString()).toString());
     }
 
     @Test
