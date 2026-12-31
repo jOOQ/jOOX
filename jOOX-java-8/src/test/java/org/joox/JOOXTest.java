@@ -48,7 +48,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Queue;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.stream.StreamSource;
+import javax.xml.validation.SchemaFactory;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathConstants;
 import javax.xml.xpath.XPathFactory;
@@ -63,6 +67,7 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
 
 /**
@@ -2334,6 +2339,53 @@ public class JOOXTest {
             assertThrows(IllegalStateException.class, () -> doc.find("i").removeNamespaces());
             assertEquals(before, doc.toString());
         }
+    }
+
+    @Test
+    public void testRemoveNamespacesWithDocumentType() throws Exception {
+        String xml = "<!DOCTYPE r [<!ATTLIST p:i status CDATA 'kept'><!ATTLIST i status CDATA 'changed'>]>"
+                   + "<r xmlns:p='urn:p'><p:i/></r>";
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+        Element item = (Element) doc.getDocumentElement().getFirstChild();
+        Match other = $("<p:x xmlns:p='urn:p'/>");
+
+        assertEquals("kept", item.getAttribute("status"));
+        assertThrows(IllegalStateException.class, () -> other.add(item).removeNamespaces());
+        assertEquals("kept", item.getAttribute("status"));
+        assertEquals("p:i", item.getNodeName());
+        assertEquals("urn:p", other.namespaceURI());
+    }
+
+    @Test
+    public void testRemoveNamespacesWithSchemaDefault() throws Exception {
+        String schema = "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' targetNamespace='urn:p'>"
+                      + "<xs:element name='i'><xs:complexType><xs:attribute name='status' default='kept'/>"
+                      + "</xs:complexType></xs:element></xs:schema>";
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setSchema(SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
+            .newSchema(new StreamSource(new StringReader(schema))));
+        Document doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader("<p:i xmlns:p='urn:p'/>")));
+
+        assertFalse(doc.getDocumentElement().getAttributeNode("status").getSpecified());
+        assertThrows(IllegalStateException.class, () -> $(doc).removeNamespaces());
+        assertEquals("kept", doc.getDocumentElement().getAttribute("status"));
+        assertEquals("urn:p", doc.getDocumentElement().getAttribute("xmlns:p"));
+    }
+
+    @Test
+    public void testRemoveNamespacesKeepsIds() {
+        Match root = $("<r xmlns:p='urn:p'><p:i p:key='a'/><p:i key='b'/></r>");
+        Match items = root.find("i");
+        items.get(0).setIdAttributeNS("urn:p", "key", true);
+        items.get(1).setIdAttribute("key", true);
+
+        items.removeNamespaces();
+        assertSame(items.get(0), root.document().getElementById("a"));
+        assertSame(items.get(1), root.document().getElementById("b"));
+        assertEquals(1, root.xpath("id('a')").size());
     }
 
     @Test

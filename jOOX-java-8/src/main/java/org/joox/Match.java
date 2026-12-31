@@ -87,9 +87,10 @@ public interface Match extends Iterable<Element> {
      * namespace declaration where needed to override an ancestor's default.
      *
      * @return This <code>Match</code>
-     * @throws IllegalStateException Before any changes if two attributes on
-     *         the same element would have the same name, or an element or
-     *         attribute would be renamed to the reserved name <code>xmlns</code>.
+     * @throws IllegalStateException Before any changes if a document has a
+     *         <code>DOCTYPE</code>, the subtree contains a defaulted attribute,
+     *         two attributes on the same element would have the same name, or
+     *         a node would be renamed to the reserved name <code>xmlns</code>.
      */
     Match removeNamespaces();
 

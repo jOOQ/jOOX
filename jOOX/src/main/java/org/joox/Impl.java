@@ -182,6 +182,12 @@ class Impl implements Match {
         List<Attr> declarations = new ArrayList<>();
         Map<Node, String> renames = new LinkedHashMap<>();
 
+        // A DOM supplied by the caller can have default attributes. Renaming
+        // an element can drop its defaults or introduce new ones from a DTD.
+        for (Element element : elements)
+            if (element.getOwnerDocument().getDoctype() != null)
+                throw new IllegalStateException("Cannot remove namespaces from a document with a DOCTYPE");
+
         // Visit overlapping matches only once. Attribute maps are live, so
         // collect changes and check for collisions before mutating the DOM.
         for (int i = 0; i < pending.size(); i++) {
@@ -199,6 +205,9 @@ class Impl implements Match {
                 for (int j = 0; j < attributes.getLength(); j++) {
                     Attr attr = (Attr) attributes.item(j);
                     String name = attr.getName();
+
+                    if (!attr.getSpecified())
+                        throw new IllegalStateException("Cannot remove namespaces with a defaulted attribute " + name);
 
                     if ("xmlns".equals(name) || name.startsWith("xmlns:"))
                         declarations.add(attr);
@@ -223,9 +232,14 @@ class Impl implements Match {
                 element.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns", "");
 
         renames.forEach((node, name) -> {
+            boolean id = node instanceof Attr && ((Attr) node).isId();
             Node renamed = node.getOwnerDocument().renameNode(node, null, name);
 
-            if (renamed != node && node instanceof Element)
+            if (id) {
+                Attr attr = (Attr) renamed;
+                attr.getOwnerElement().setIdAttributeNode(attr, true);
+            }
+            else if (renamed != node && node instanceof Element)
                 Collections.replaceAll(elements, (Element) node, (Element) renamed);
         });
 
