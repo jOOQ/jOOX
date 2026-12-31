@@ -78,6 +78,23 @@ public interface Match extends Iterable<Element> {
     Match namespaces(Map<String, String> map);
 
     /**
+     * Remove namespaces from the matched elements, their descendants and
+     * their attributes in the underlying DOM. Names are reduced to their
+     * local parts. Text, attribute values and the namespace mappings for
+     * {@link #xpath(String)} are left unchanged.
+     * <p>
+     * Namespace declarations are removed, except for an empty default
+     * namespace declaration where needed to override an ancestor's default.
+     *
+     * @return This <code>Match</code>
+     * @throws IllegalStateException Before any changes if a document has a
+     *         <code>DOCTYPE</code>, the subtree contains a defaulted attribute,
+     *         two attributes on the same element would have the same name, or
+     *         a node would be renamed to the reserved name <code>xmlns</code>.
+     */
+    Match removeNamespaces();
+
+    /**
      * Get a list of namespace URIs of the elements in the current set of
      * matched elements.
      * <p>

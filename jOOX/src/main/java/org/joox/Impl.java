@@ -44,7 +44,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -171,6 +173,105 @@ class Impl implements Match {
         Impl result = copy();
         result.namespaces.putAll(map);
         return result;
+    }
+
+    @Override
+    public final Match removeNamespaces() {
+        Set<Element> subtree = new HashSet<>();
+        List<Element> pending = new ArrayList<>(elements);
+        List<Attr> declarations = new ArrayList<>();
+        Map<Node, String> renames = new LinkedHashMap<>();
+
+        // A DOM supplied by the caller can have default attributes. Renaming
+        // an element can drop its defaults or introduce new ones from a DTD.
+        for (Element element : elements)
+            if (element.getOwnerDocument().getDoctype() != null)
+                throw new IllegalStateException("Cannot remove namespaces from a document with a DOCTYPE");
+
+        // Visit overlapping matches only once. Attribute maps are live, so
+        // collect changes and check for collisions before mutating the DOM.
+        for (int i = 0; i < pending.size(); i++) {
+            Element element = pending.get(i);
+            if (!subtree.add(element))
+                continue;
+
+            for (Element child : iterable(element.getChildNodes()))
+                pending.add(child);
+
+            if (element.hasAttributes()) {
+                NamedNodeMap attributes = element.getAttributes();
+                Set<String> names = new HashSet<>();
+
+                for (int j = 0; j < attributes.getLength(); j++) {
+                    Attr attr = (Attr) attributes.item(j);
+                    String name = attr.getName();
+
+                    if (!attr.getSpecified())
+                        throw new IllegalStateException("Cannot remove namespaces with a defaulted attribute " + name);
+
+                    if ("xmlns".equals(name) || name.startsWith("xmlns:"))
+                        declarations.add(attr);
+                    else {
+                        String local = collectRename(attr, renames);
+
+                        if (!names.add(local))
+                            throw new IllegalStateException("Duplicate attribute " + local + " on " + element.getTagName());
+                    }
+                }
+            }
+
+            collectRename(element, renames);
+        }
+
+        for (Attr attr : declarations)
+            attr.getOwnerElement().removeAttributeNode(attr);
+
+        // Prevent an inherited default namespace from returning on serialisation.
+        for (Element element : elements)
+            if (!subtree.contains(element.getParentNode()) && hasDefaultNamespace(element.getParentNode()))
+                element.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns", "");
+
+        renames.forEach((node, name) -> {
+            boolean id = node instanceof Attr && ((Attr) node).isId();
+            Node renamed = node.getOwnerDocument().renameNode(node, null, name);
+
+            if (id) {
+                Attr attr = (Attr) renamed;
+                attr.getOwnerElement().setIdAttributeNode(attr, true);
+            }
+            else if (renamed != node && node instanceof Element)
+                Collections.replaceAll(elements, (Element) node, (Element) renamed);
+        });
+
+        return this;
+    }
+
+    private static final String collectRename(Node node, Map<Node, String> renames) {
+        String name = node.getNodeName();
+        String local = stripNamespace(name);
+
+        if (node.getNamespaceURI() != null || !local.equals(name)) {
+            if ("xmlns".equals(local))
+                throw new IllegalStateException("Cannot rename " + name + " to the reserved name xmlns");
+
+            renames.put(node, local);
+        }
+
+        return local;
+    }
+
+    private static final boolean hasDefaultNamespace(Node node) {
+        // lookupNamespaceURI() misses declarations created with setAttribute().
+        for (; node instanceof Element; node = node.getParentNode()) {
+            Element e = (Element) node;
+
+            if (e.hasAttribute("xmlns"))
+                return !e.getAttribute("xmlns").isEmpty();
+            if (e.getPrefix() == null && e.getNamespaceURI() != null)
+                return true;
+        }
+
+        return false;
     }
 
     @Override
